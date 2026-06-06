@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Repartition des eleves</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="section">
+      <div class="container is-fluid">
+        <div class="level mb-5">
+          <div class="level-left">
+            <div>
+              <h1 class="title is-3">Repartition des eleves</h1>
+              <p class="subtitle is-6">Optimisation sous contraintes</p>
+            </div>
+          </div>
+          <div class="level-right">
+            <div class="header-actions">
+              <span id="saveStatus" class="save-status"></span>
+              <button id="solveButton" class="button is-primary">Calculer</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="messageArea"></div>
+
+        <div class="columns is-variable is-5 is-multiline">
+          <section class="column is-7-widescreen is-12-desktop is-12-touch">
+            <div class="content-panel">
+              <div class="panel-heading-line">
+                <h2 class="title is-5">Classes</h2>
+              </div>
+
+              <div id="classesList" class="class-list"></div>
+              <div class="add-class-area">
+                <button id="addClassButton" class="button is-link is-light add-class-button" type="button">
+                  <span class="plus-mark">+</span>
+                  <span>Ajouter une classe</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <aside class="column is-5-widescreen is-12-desktop is-12-touch">
+            <div class="content-panel">
+              <h2 class="title is-5">Effectifs prevus</h2>
+              <div class="columns is-mobile">
+                <div class="column">
+                  <label class="label" for="levelPS">PS</label>
+                  <input id="levelPS" class="input level-count" data-level="PS" type="number" min="0" value="24" autocomplete="off" />
+                </div>
+                <div class="column">
+                  <label class="label" for="levelMS">MS</label>
+                  <input id="levelMS" class="input level-count" data-level="MS" type="number" min="0" value="24" autocomplete="off" />
+                </div>
+                <div class="column">
+                  <label class="label" for="levelGS">GS</label>
+                  <input id="levelGS" class="input level-count" data-level="GS" type="number" min="0" value="24" autocomplete="off" />
+                </div>
+              </div>
+
+              <div class="minimum-block">
+                <h3 class="title is-6">Minimum par niveau en multi-niveau</h3>
+                <div class="columns is-mobile">
+                  <div class="column">
+                    <label class="label" for="multiMinPS">PS</label>
+                    <input id="multiMinPS" class="input multi-minimum" data-level="PS" type="number" min="0" value="6" autocomplete="off" />
+                  </div>
+                  <div class="column">
+                    <label class="label" for="multiMinMS">MS</label>
+                    <input id="multiMinMS" class="input multi-minimum" data-level="MS" type="number" min="0" value="8" autocomplete="off" />
+                  </div>
+                  <div class="column">
+                    <label class="label" for="multiMinGS">GS</label>
+                    <input id="multiMinGS" class="input multi-minimum" data-level="GS" type="number" min="0" value="0" autocomplete="off" />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="content-panel mt-5">
+              <div class="panel-heading-line">
+                <h2 class="title is-5">Contraintes</h2>
+                <button id="addConstraintButton" class="button is-small is-link" aria-label="Ajouter une contrainte">+</button>
+              </div>
+              <div id="constraintsList" class="constraint-list"></div>
+            </div>
+          </aside>
+        </div>
+
+        <section class="content-panel mt-5">
+          <div class="panel-heading-line">
+            <h2 class="title is-5">Resultats possibles</h2>
+            <div class="select is-small">
+              <select id="resultLimit">
+                <option value="25">25 resultats</option>
+                <option value="50">50 resultats</option>
+                <option value="100" selected>100 resultats</option>
+              </select>
+            </div>
+          </div>
+          <div id="comparisonArea" class="comparison-area"></div>
+          <div id="resultsArea" class="results-area"></div>
+        </section>
+      </div>
+    </main>
+
+    <template id="classTemplate">
+      <article class="class-row">
+        <div class="class-row-main">
+          <div class="field class-name-field">
+            <label class="label">Classe</label>
+            <input class="input class-name" type="text" autocomplete="off" />
+          </div>
+          <div class="field class-max-field">
+            <label class="label">Maximum</label>
+            <div class="field has-addons">
+              <div class="control is-expanded">
+                <input class="input class-max" type="number" min="1" autocomplete="off" />
+              </div>
+              <div class="control copy-max-control">
+                <button class="button copy-max" type="button">Appliquer</button>
+              </div>
+            </div>
+          </div>
+          <button class="button is-small is-danger is-light icon-button remove-class" type="button" aria-label="Retirer la classe" title="Retirer la classe">
+            <svg class="trash-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h18" />
+              <path d="M8 6V4h8v2" />
+              <path d="M19 6l-1 14H6L5 6" />
+              <path d="M10 11v5" />
+              <path d="M14 11v5" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="checks-grid">
+          <label class="checkbox">
+            <input class="allow-single" type="checkbox" />
+            Niveau unique
+          </label>
+          <label class="checkbox">
+            <input class="allow-multi" type="checkbox" />
+            Multi niveau
+          </label>
+        </div>
+
+        <div class="single-options level-options">
+          <span class="option-label">Niveaux uniques autorises</span>
+          <label class="checkbox"><input type="checkbox" value="PS" /> PS</label>
+          <label class="checkbox"><input type="checkbox" value="MS" /> MS</label>
+          <label class="checkbox"><input type="checkbox" value="GS" /> GS</label>
+        </div>
+
+        <div class="multi-options level-options">
+          <span class="option-label">Multi niveaux autorises</span>
+          <label class="checkbox"><input type="checkbox" value="PS-MS" /> PS / MS</label>
+          <label class="checkbox"><input type="checkbox" value="PS-GS" /> PS / GS</label>
+          <label class="checkbox"><input type="checkbox" value="MS-GS" /> MS / GS</label>
+          <label class="checkbox"><input type="checkbox" value="PS-MS-GS" /> PS / MS / GS</label>
+        </div>
+      </article>
+    </template>
+
+    <template id="constraintTemplate">
+      <article class="constraint-row">
+        <div class="field">
+          <label class="label">Classe</label>
+          <div class="select is-fullwidth">
+            <select class="constraint-class"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label class="label">SI</label>
+          <div class="select is-fullwidth">
+            <select class="constraint-pattern">
+              <option value="ANY">la classe contient ce niveau</option>
+              <option value="PS">niveau unique PS</option>
+              <option value="MS">niveau unique MS</option>
+              <option value="GS">niveau unique GS</option>
+              <option value="PS-MS">double niveau PS / MS</option>
+              <option value="PS-GS">double niveau PS / GS</option>
+              <option value="MS-GS">double niveau MS / GS</option>
+              <option value="PS-MS-GS">triple niveau PS / MS / GS</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label class="label">Niveau</label>
+          <div class="select is-fullwidth">
+            <select class="constraint-level">
+              <option value="PS">PS</option>
+              <option value="MS">MS</option>
+              <option value="GS">GS</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label class="label">Min</label>
+          <input class="input constraint-min" type="number" min="0" value="0" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label class="label">Max</label>
+          <input class="input constraint-max" type="number" min="0" placeholder="Libre" autocomplete="off" />
+        </div>
+        <button class="button is-small is-danger is-light remove-constraint" type="button" aria-label="Retirer la contrainte">-</button>
+      </article>
+    </template>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

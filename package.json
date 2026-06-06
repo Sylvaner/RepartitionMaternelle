@@ -1,0 +1,12 @@
+{
+  "name": "repartition-eleves",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interface simple de repartition d'eleves par contraintes",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
