@@ -4,8 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Répartition des élèves</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="section">
@@ -33,9 +32,9 @@
                 <h2 class="title is-5">Classes</h2>
               </div>
 
-              <div id="classesList" class="class-list"></div>
-              <div class="add-class-area">
-                <button id="addClassButton" class="button is-link is-light add-class-button" type="button">
+              <div id="classroomsList" class="classroom-list"></div>
+              <div class="add-classroom-area">
+                <button id="addClassroomButton" class="button is-link is-light add-classroom-button" type="button">
                   <span class="plus-mark">+</span>
                   <span>Ajouter une classe</span>
                 </button>
@@ -107,25 +106,25 @@
       </div>
     </main>
 
-    <template id="classTemplate">
-      <article class="class-row">
-        <div class="class-row-main">
-          <div class="field class-name-field">
+    <template id="classroomTemplate">
+      <article class="classroom-row">
+        <div class="classroom-row-main">
+          <div class="field classroom-name-field">
             <label class="label">Classe</label>
-            <input class="input class-name" type="text" autocomplete="off" />
+            <input class="input classroom-name" type="text" autocomplete="off" />
           </div>
-          <div class="field class-max-field">
+          <div class="field classroom-max-field">
             <label class="label">Maximum</label>
             <div class="field has-addons">
               <div class="control is-expanded">
-                <input class="input class-max" type="number" min="1" autocomplete="off" />
+                <input class="input classroom-max" type="number" min="1" autocomplete="off" />
               </div>
               <div class="control copy-max-control">
                 <button class="button copy-max" type="button">Appliquer</button>
               </div>
             </div>
           </div>
-          <button class="button is-small is-danger is-light icon-button remove-class" type="button" aria-label="Retirer la classe" title="Retirer la classe">
+          <button class="button is-small is-danger is-light icon-button remove-classroom" type="button" aria-label="Retirer la classe" title="Retirer la classe">
             <svg class="trash-icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M3 6h18" />
               <path d="M8 6V4h8v2" />
@@ -169,7 +168,7 @@
         <div class="field">
           <label class="label">Classe</label>
           <div class="select is-fullwidth">
-            <select class="constraint-class"></select>
+            <select class="constraint-classroom"></select>
           </div>
         </div>
         <div class="field">
@@ -213,6 +212,6 @@
       </article>
     </template>
 
-    <script src="/app.js"></script>
+    <script src="app.js"></script>
   </body>
 </html>
