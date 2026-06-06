@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Repartition des eleves</title>
+    <title>Répartition des élèves</title>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@1.0.2/css/bulma.min.css" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
@@ -13,13 +13,12 @@
         <div class="level mb-5">
           <div class="level-left">
             <div>
-              <h1 class="title is-3">Repartition des eleves</h1>
+              <h1 class="title is-3">Répartition des élèves</h1>
               <p class="subtitle is-6">Optimisation sous contraintes</p>
             </div>
           </div>
           <div class="level-right">
             <div class="header-actions">
-              <span id="saveStatus" class="save-status"></span>
               <button id="solveButton" class="button is-primary">Calculer</button>
             </div>
           </div>
@@ -46,7 +45,7 @@
 
           <aside class="column is-5-widescreen is-12-desktop is-12-touch">
             <div class="content-panel">
-              <h2 class="title is-5">Effectifs prevus</h2>
+              <h2 class="title is-5">Effectifs prévus</h2>
               <div class="columns is-mobile">
                 <div class="column">
                   <label class="label" for="levelPS">PS</label>
@@ -93,12 +92,12 @@
 
         <section class="content-panel mt-5">
           <div class="panel-heading-line">
-            <h2 class="title is-5">Resultats possibles</h2>
+            <h2 class="title is-5">Résultats possibles</h2>
             <div class="select is-small">
               <select id="resultLimit">
-                <option value="25">25 resultats</option>
-                <option value="50">50 resultats</option>
-                <option value="100" selected>100 resultats</option>
+                <option value="25">25 résultats</option>
+                <option value="50">50 résultats</option>
+                <option value="100" selected>100 résultats</option>
               </select>
             </div>
           </div>
@@ -144,19 +143,19 @@
           </label>
           <label class="checkbox">
             <input class="allow-multi" type="checkbox" />
-            Multi niveau
+            Multi-niveau
           </label>
         </div>
 
         <div class="single-options level-options">
-          <span class="option-label">Niveaux uniques autorises</span>
+          <span class="option-label">Niveaux uniques autorisés</span>
           <label class="checkbox"><input type="checkbox" value="PS" /> PS</label>
           <label class="checkbox"><input type="checkbox" value="MS" /> MS</label>
           <label class="checkbox"><input type="checkbox" value="GS" /> GS</label>
         </div>
 
         <div class="multi-options level-options">
-          <span class="option-label">Multi niveaux autorises</span>
+          <span class="option-label">Multi-niveaux autorisés</span>
           <label class="checkbox"><input type="checkbox" value="PS-MS" /> PS / MS</label>
           <label class="checkbox"><input type="checkbox" value="PS-GS" /> PS / GS</label>
           <label class="checkbox"><input type="checkbox" value="MS-GS" /> MS / GS</label>
@@ -188,14 +187,10 @@
             </select>
           </div>
         </div>
-        <div class="field">
+        <div class="field constraint-level-field">
           <label class="label">Niveau</label>
           <div class="select is-fullwidth">
-            <select class="constraint-level">
-              <option value="PS">PS</option>
-              <option value="MS">MS</option>
-              <option value="GS">GS</option>
-            </select>
+            <select class="constraint-level"></select>
           </div>
         </div>
         <div class="field">
@@ -206,7 +201,15 @@
           <label class="label">Max</label>
           <input class="input constraint-max" type="number" min="0" placeholder="Libre" autocomplete="off" />
         </div>
-        <button class="button is-small is-danger is-light remove-constraint" type="button" aria-label="Retirer la contrainte">-</button>
+        <button class="button is-small is-danger is-light icon-button remove-constraint" type="button" aria-label="Retirer la contrainte" title="Retirer la contrainte">
+          <svg class="trash-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 6h18" />
+            <path d="M8 6V4h8v2" />
+            <path d="M19 6l-1 14H6L5 6" />
+            <path d="M10 11v5" />
+            <path d="M14 11v5" />
+          </svg>
+        </button>
       </article>
     </template>
 

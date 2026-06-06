@@ -16,7 +16,6 @@ const constraintsList = document.querySelector("#constraintsList");
 const resultsArea = document.querySelector("#resultsArea");
 const comparisonArea = document.querySelector("#comparisonArea");
 const messageArea = document.querySelector("#messageArea");
-const saveStatus = document.querySelector("#saveStatus");
 
 document.querySelector("#addClassButton").addEventListener("click", () => {
   const firstClassMax = state.classes[0] ? state.classes[0].maxStudents : 25;
@@ -173,7 +172,6 @@ function normalizeConstraints(constraints, classes) {
 }
 
 function scheduleSave() {
-  setSaveStatus("Modification...");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
 }
@@ -187,11 +185,6 @@ function saveNow() {
     constraints: state.constraints,
     resultLimit: state.resultLimit,
   }));
-  setSaveStatus("Sauvegarde faite");
-}
-
-function setSaveStatus(text) {
-  saveStatus.textContent = text;
 }
 
 function applyStateToInputs() {
@@ -314,6 +307,7 @@ function renderConstraints() {
     const node = template.content.firstElementChild.cloneNode(true);
     const classSelect = node.querySelector(".constraint-class");
     const patternSelect = node.querySelector(".constraint-pattern");
+    const levelField = node.querySelector(".constraint-level-field");
     const levelSelect = node.querySelector(".constraint-level");
     const minInput = node.querySelector(".constraint-min");
     const maxInput = node.querySelector(".constraint-max");
@@ -328,7 +322,7 @@ function renderConstraints() {
 
     classSelect.value = constraint.classId;
     patternSelect.value = constraint.pattern;
-    levelSelect.value = constraint.level;
+    updateConstraintLevelOptions(constraint, levelSelect, levelField);
     minInput.value = constraint.min;
     maxInput.value = constraint.max ?? "";
 
@@ -338,6 +332,7 @@ function renderConstraints() {
     });
     patternSelect.addEventListener("change", () => {
       constraint.pattern = patternSelect.value;
+      updateConstraintLevelOptions(constraint, levelSelect, levelField);
       scheduleSave();
     });
     levelSelect.addEventListener("change", () => {
@@ -360,6 +355,30 @@ function renderConstraints() {
 
     constraintsList.appendChild(node);
   });
+}
+
+function getLevelsForConstraintPattern(pattern) {
+  if (pattern === "ANY") {
+    return [...LEVELS];
+  }
+  return pattern.split("-").filter((level) => LEVELS.includes(level));
+}
+
+function updateConstraintLevelOptions(constraint, levelSelect, levelField) {
+  const levels = getLevelsForConstraintPattern(constraint.pattern);
+  const currentLevel = levels.includes(constraint.level) ? constraint.level : levels[0];
+
+  levelSelect.replaceChildren();
+  for (const level of levels) {
+    const option = document.createElement("option");
+    option.value = level;
+    option.textContent = level;
+    levelSelect.appendChild(option);
+  }
+
+  constraint.level = currentLevel;
+  levelSelect.value = currentLevel;
+  levelField.classList.toggle("is-hidden", levels.length === 1);
 }
 
 function numberValue(value, fallback) {
@@ -410,41 +429,134 @@ function renderResults(data) {
 
   if (data.errors && data.errors.length > 0) {
     setMessage(data.errors.join(" "), "is-warning");
-    resultsArea.innerHTML = "<p class=\"empty-state\">Aucun resultat.</p>";
+    resultsArea.innerHTML = "<p class=\"empty-state\">Aucun résultat.</p>";
     return;
   }
 
   if (!data.solutions || data.solutions.length === 0) {
-    const suffix = data.truncated ? " La recherche a atteint sa limite." : "";
-    resultsArea.innerHTML = `<p class="empty-state">Aucune repartition compatible.${suffix}</p>`;
+    resultsArea.innerHTML = "<p class=\"empty-state\">Aucune répartition compatible.</p>";
     return;
   }
 
   const summary = document.createElement("p");
   summary.className = "result-meta";
-  summary.textContent = `${data.solutions.length} resultat(s), ${data.checked} combinaison(s) testee(s).`;
+  const groups = groupSolutionsByLevels(data.solutions);
+  summary.textContent = `${data.solutions.length} variante(s), ${groups.length} répartition(s) de niveaux, ${data.checked} combinaison(s) testée(s).`;
   resultsArea.appendChild(summary);
 
-  if (data.truncated) {
-    setMessage("La recherche a atteint sa limite. Les premiers resultats sont affiches.", "is-info");
-  }
-
-  data.solutions.forEach((solution, index) => {
-    resultsArea.appendChild(renderSolution(solution, index));
+  groups.forEach((group, index) => {
+    resultsArea.appendChild(renderSolutionGroup(group, index));
   });
 }
 
-function renderSolution(solution, index) {
+function groupSolutionsByLevels(solutions) {
+  const groupsByKey = new Map();
+
+  solutions.forEach((solution, index) => {
+    const key = solution.classes.map((classItem) => classItem.pattern.join("-")).join("|");
+
+    if (!groupsByKey.has(key)) {
+      groupsByKey.set(key, {
+        key,
+        firstIndex: index,
+        classPatterns: solution.classes.map((classItem) => ({
+          name: classItem.name,
+          maxStudents: classItem.maxStudents,
+          pattern: classItem.pattern,
+        })),
+        variants: [],
+      });
+    }
+
+    const group = groupsByKey.get(key);
+    group.variants.push({ solution, index });
+  });
+
+  return [...groupsByKey.values()].sort((left, right) => {
+    if (left.firstIndex !== right.firstIndex) {
+      return left.firstIndex - right.firstIndex;
+    }
+    return left.variants.length - right.variants.length;
+  });
+}
+
+function renderSolutionGroup(group, groupIndex) {
+  const details = document.createElement("details");
+  details.className = "solution-group";
+
+  const summary = document.createElement("summary");
+  summary.className = "solution-group-summary";
+
+  const title = document.createElement("div");
+  title.innerHTML = `
+    <div class="result-title">Répartition ${groupIndex + 1}</div>
+    <div class="result-meta">${group.variants.length} variante(s)</div>
+  `;
+  summary.appendChild(title);
+
+  const patternList = document.createElement("div");
+  patternList.className = "pattern-list";
+  for (const classItem of group.classPatterns) {
+    const item = document.createElement("span");
+    item.className = "pattern-pill";
+    item.textContent = `${classItem.name}: ${classItem.pattern.join(" / ")}`;
+    patternList.appendChild(item);
+  }
+  summary.appendChild(patternList);
+  details.appendChild(summary);
+
+  details.appendChild(renderPatternTable(group.classPatterns));
+
+  const variants = document.createElement("div");
+  variants.className = "variant-list";
+  for (const variant of group.variants) {
+    variants.appendChild(renderSolution(variant.solution, variant.index, true));
+  }
+  details.appendChild(variants);
+
+  return details;
+}
+
+function renderPatternTable(classPatterns) {
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap pattern-table";
+  wrap.innerHTML = `
+    <table class="table is-fullwidth is-hoverable">
+      <thead>
+        <tr>
+          <th>Classe</th>
+          <th>Niveaux</th>
+          <th>Maximum</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  `;
+
+  const tbody = wrap.querySelector("tbody");
+  for (const classItem of classPatterns) {
+    const row = document.createElement("tr");
+    row.innerHTML = `
+      <td>${escapeHtml(classItem.name)}</td>
+      <td>${classItem.pattern.join(" / ")}</td>
+      <td>${classItem.maxStudents}</td>
+    `;
+    tbody.appendChild(row);
+  }
+
+  return wrap;
+}
+
+function renderSolution(solution, index, isVariant = false) {
   const article = document.createElement("article");
-  article.className = "result-item";
+  article.className = isVariant ? "result-item variant-item" : "result-item";
 
   const header = document.createElement("div");
   header.className = "result-header";
   header.innerHTML = `
-    <div>
-      <div class="result-title">Resultat ${index + 1}</div>
-      <div class="result-meta">score ${solution.score}</div>
-    </div>
+      <div>
+        <div class="result-title">${isVariant ? "Variante" : "Résultat"} ${index + 1}</div>
+      </div>
   `;
 
   const compareLabel = document.createElement("label");
@@ -541,18 +653,17 @@ function renderComparison() {
 
   const thead = document.createElement("thead");
   const headerRow = document.createElement("tr");
-  headerRow.innerHTML = "<th>Critere</th>";
+  headerRow.innerHTML = "<th>Critère</th>";
   for (const item of selected) {
-    headerRow.innerHTML += `<th>Resultat ${item.rank}</th>`;
+    headerRow.innerHTML += `<th>Résultat ${item.rank}</th>`;
   }
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  addComparisonRow(tbody, "Score", selected.map((item) => item.solution.score));
-  addComparisonRow(tbody, "Ecart classes", selected.map((item) => `${item.metrics.spread} eleve(s)`));
+  addComparisonRow(tbody, "Écart classes", selected.map((item) => `${item.metrics.spread} élève(s)`));
   addComparisonRow(tbody, "Niveau unique", selected.map((item) => `${item.metrics.singleLevelClasses} classe(s)`));
-  addComparisonRow(tbody, "Multi niveau", selected.map((item) => `${item.metrics.multiLevelClasses} classe(s)`));
+  addComparisonRow(tbody, "Multi-niveau", selected.map((item) => `${item.metrics.multiLevelClasses} classe(s)`));
 
   const classCount = Math.max(...selected.map((item) => item.solution.classes.length));
   for (let classIndex = 0; classIndex < classCount; classIndex += 1) {

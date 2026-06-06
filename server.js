@@ -24,7 +24,7 @@ function readBody(req) {
     req.on("data", (chunk) => {
       body += chunk;
       if (body.length > 2_000_000) {
-        reject(new Error("La requete est trop volumineuse."));
+        reject(new Error("La requête est trop volumineuse."));
         req.destroy();
       }
     });
@@ -38,7 +38,7 @@ function serveStatic(res, urlPath) {
   const filePath = path.normalize(path.join(PUBLIC_DIR, cleanPath));
 
   if (!filePath.startsWith(PUBLIC_DIR)) {
-    sendJson(res, 403, { error: "Acces interdit." });
+    sendJson(res, 403, { error: "Accès interdit." });
     return;
   }
 
@@ -75,12 +75,12 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    sendJson(res, 405, { error: "Methode non autorisee." });
+    sendJson(res, 405, { error: "Méthode non autorisée." });
   } catch (error) {
     sendJson(res, 400, { error: error.message || "Erreur inconnue." });
   }
 });
 
 server.listen(PORT, () => {
-  console.log(`Serveur pret sur http://localhost:${PORT}`);
+  console.log(`Serveur prêt sur http://localhost:${PORT}`);
 });

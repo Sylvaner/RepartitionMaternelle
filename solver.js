@@ -217,15 +217,15 @@ function validate(classes, totals) {
   const totalCapacity = classes.reduce((sum, item) => sum + item.maxStudents, 0);
 
   if (classes.length === 0) errors.push("Ajoutez au moins une classe.");
-  if (totalStudents === 0) errors.push("Ajoutez au moins un eleve.");
-  if (totalStudents > totalCapacity) errors.push("Le nombre d'eleves depasse la capacite totale des classes.");
+  if (totalStudents === 0) errors.push("Ajoutez au moins un élève.");
+  if (totalStudents > totalCapacity) errors.push("Le nombre d'élèves dépasse la capacité totale des classes.");
 
   for (const classItem of classes) {
     if (!classItem.allowSingle && !classItem.allowMulti) {
       errors.push(`${classItem.name} n'accepte aucun type de niveau.`);
     }
     if (classItem.maxStudents === 0) {
-      errors.push(`${classItem.name} a une capacite maximale de 0.`);
+      errors.push(`${classItem.name} a une capacité maximale de 0.`);
     }
   }
 

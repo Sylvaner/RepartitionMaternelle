@@ -35,13 +35,6 @@ body {
   gap: 0.75rem;
 }
 
-.save-status {
-  color: var(--app-muted);
-  font-size: 0.85rem;
-  min-width: 8rem;
-  text-align: right;
-}
-
 .class-list,
 .constraint-list,
 .results-area {
@@ -153,12 +146,60 @@ body {
   margin-bottom: 0;
 }
 
+.constraint-level-field.is-hidden {
+  display: none;
+}
+
 .result-header {
   align-items: center;
   display: flex;
   gap: 1rem;
   justify-content: space-between;
   margin-bottom: 0.75rem;
+}
+
+.solution-group {
+  background: #ffffff;
+  border: 1px solid var(--app-border);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.solution-group-summary {
+  align-items: flex-start;
+  cursor: pointer;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(12rem, 16rem) 1fr;
+}
+
+.pattern-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.pattern-pill {
+  background: #eef3ff;
+  border: 1px solid #d6e0f5;
+  border-radius: 999px;
+  color: #30415f;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.6rem;
+}
+
+.pattern-table {
+  margin-top: 1rem;
+}
+
+.variant-list {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.variant-item {
+  background: #fbfcff;
 }
 
 .result-title {
@@ -208,13 +249,9 @@ body {
     flex-direction: column;
   }
 
-  .save-status {
-    min-width: 0;
-    text-align: left;
-  }
-
   .class-row-main,
-  .constraint-row {
+  .constraint-row,
+  .solution-group-summary {
     grid-template-columns: 1fr;
   }
 
