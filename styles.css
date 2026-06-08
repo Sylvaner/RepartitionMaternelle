@@ -357,6 +357,41 @@ select {
   margin-bottom: 0.75rem;
 }
 
+.balance-block {
+  border-top: 1px solid var(--app-border);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
+.balance-gauge {
+  margin-top: 0.75rem;
+}
+
+.balance-gauge.is-hidden {
+  display: none;
+}
+
+.range-line {
+  align-items: center;
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: 1fr 2.25rem;
+}
+
+.range-input {
+  width: 100%;
+}
+
+.range-value {
+  background: #eef3ff;
+  border: 1px solid #d6e0f5;
+  border-radius: 6px;
+  color: #30415f;
+  font-weight: 700;
+  padding: 0.25rem 0;
+  text-align: center;
+}
+
 .classroom-row,
 .constraint-row,
 .result-item {
@@ -532,6 +567,115 @@ select {
 .empty-state {
   color: var(--app-muted);
   padding: 1rem 0;
+}
+
+.search-status {
+  align-items: center;
+  color: var(--app-muted);
+  display: inline-flex;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 1rem 0;
+}
+
+.search-spinner {
+  animation: spin 0.8s linear infinite;
+  border: 3px solid #d6e0f5;
+  border-top-color: var(--app-link);
+  border-radius: 999px;
+  height: 1.2rem;
+  width: 1.2rem;
+}
+
+.search-progress-text {
+  color: #30415f;
+  font-weight: 700;
+  min-width: 2.5rem;
+}
+
+.search-progress {
+  background: #dfe7f5;
+  border-radius: 999px;
+  height: 0.5rem;
+  overflow: hidden;
+  width: min(16rem, 55vw);
+}
+
+.search-progress-bar {
+  background: var(--app-link);
+  height: 100%;
+  transition: width 0.18s ease;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.diagnostics-panel {
+  background: #fffaf0;
+  border: 1px solid #f1d58a;
+  border-radius: 8px;
+  margin-top: 1rem;
+  padding: 1rem;
+}
+
+.diagnostics-panel .title {
+  margin-bottom: 0.5rem;
+}
+
+.diagnostics-list {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.diagnostics-list li + li {
+  margin-top: 0.45rem;
+}
+
+.suggestions-panel {
+  background: #f4fbf8;
+  border: 1px solid #b7e3d2;
+  border-radius: 8px;
+  margin-top: 1rem;
+  padding: 1rem;
+}
+
+.suggestion-block + .suggestion-block {
+  border-top: 1px solid #cfeadd;
+  margin-top: 0.9rem;
+  padding-top: 0.9rem;
+}
+
+.suggestion-title {
+  color: #23483b;
+  font-weight: 700;
+  margin-bottom: 0.4rem;
+}
+
+.suggestion-set-title {
+  color: #557468;
+  font-size: 0.85rem;
+  font-weight: 700;
+  margin: 0.55rem 0 0.25rem;
+}
+
+.suggestion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style-position: inside;
+  margin: 0;
+  padding-left: 0;
+}
+
+.suggestion-list li {
+  background: #ffffff;
+  border: 1px solid #cfeadd;
+  border-radius: 999px;
+  color: #23483b;
+  padding: 0.25rem 0.65rem;
 }
 
 @media (max-width: 760px) {

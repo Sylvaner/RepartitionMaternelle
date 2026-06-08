@@ -24,6 +24,7 @@
  * @property {Classroom[]} classrooms Liste des classes configurées.
  * @property {Object.<string, number>} levels Effectifs prévus par niveau.
  * @property {Object.<string, number>} multiMinimums Minimums par niveau en multi-niveau.
+ * @property {{enabled: boolean, tolerance: number}} balance Critère d'équilibre entre classes.
  * @property {Constraint[]} constraints Contraintes ajoutées par l'utilisateur.
  * @property {number} resultLimit Nombre maximum de variantes affichées.
  */
@@ -69,7 +70,7 @@ const SAVE_VERSION = 3;
 /**
  * Limite de sécurité pour éviter de bloquer le navigateur sur une recherche trop large.
  */
-const SEARCH_LIMIT = 200000;
+const SEARCH_LIMIT = 10000000;
 
 /**
  * Clé de stockage utilisée dans localStorage.
@@ -103,10 +104,27 @@ let lastSolutions = [];
 let selectedSolutionIndexes = new Set();
 
 /**
+ * Worker utilisé pour exécuter la recherche sans bloquer l'interface.
+ * @type {Worker|null}
+ */
+let solverWorker = null;
+
+/**
+ * Identifiant du dernier calcul demandé.
+ * Il permet d'ignorer une réponse devenue obsolète.
+ */
+let currentSolveToken = 0;
+
+/**
  * Raccourcis vers les principales zones de la page.
  * Ces constantes évitent de chercher les mêmes éléments plusieurs fois.
  */
 const resultLimitInput = document.querySelector("#resultLimit");
+const solveButton = document.querySelector("#solveButton");
+const balanceEnabledInput = document.querySelector("#balanceEnabled");
+const balanceToleranceInput = document.querySelector("#balanceTolerance");
+const balanceToleranceValue = document.querySelector("#balanceToleranceValue");
+const balanceGaugeField = document.querySelector("#balanceGaugeField");
 const classroomsList = document.querySelector("#classroomsList");
 const constraintsList = document.querySelector("#constraintsList");
 const resultsArea = document.querySelector("#resultsArea");
@@ -137,7 +155,7 @@ document.querySelector("#addConstraintButton").addEventListener("click", () => {
   scheduleSave();
 });
 
-document.querySelector("#solveButton").addEventListener("click", solve);
+solveButton.addEventListener("click", () => solve({ shouldScroll: true }));
 
 resultLimitInput.addEventListener("change", () => {
   state.resultLimit = numberValue(resultLimitInput.value, 100);
@@ -157,6 +175,18 @@ for (const input of document.querySelectorAll(".multi-minimum")) {
     scheduleSave();
   });
 }
+
+balanceEnabledInput.addEventListener("change", () => {
+  state.balance.enabled = balanceEnabledInput.checked;
+  updateBalanceControls();
+  scheduleSave();
+});
+
+balanceToleranceInput.addEventListener("input", () => {
+  state.balance.tolerance = numberValue(balanceToleranceInput.value, 3);
+  updateBalanceControls();
+  scheduleSave();
+});
 
 /**
  * Crée l'état initial utilisé au premier lancement.
@@ -179,6 +209,10 @@ function getDefaultState() {
       PS: 6,
       MS: 8,
       GS: 0,
+    },
+    balance: {
+      enabled: true,
+      tolerance: 3,
     },
     constraints: [],
     resultLimit: 100,
@@ -271,6 +305,7 @@ function loadSavedState() {
     const data = JSON.parse(saved);
     state.levels = normalizeLevels(data.levels);
     state.multiMinimums = normalizeMultiMinimums(data.multiMinimums);
+    state.balance = normalizeBalance(data.balance);
     // Compatibilité avec les anciennes sauvegardes, qui utilisaient encore le nom "classes".
     state.classrooms = normalizeClassrooms(data.classrooms || data.classes, Number(data.version || 1) < SAVE_VERSION);
     state.constraints = normalizeConstraints(data.constraints, state.classrooms);
@@ -306,6 +341,19 @@ function normalizeMultiMinimums(multiMinimums) {
     normalized[level] = numberValue(multiMinimums && multiMinimums[level], normalized[level]);
   }
   return normalized;
+}
+
+/**
+ * Sécurise le critère d'équilibre sauvegardé.
+ *
+ * @param {{enabled?: boolean, tolerance?: number}|undefined} balance Valeurs issues de la sauvegarde.
+ * @returns {{enabled: boolean, tolerance: number}} Critère d'équilibre normalisé.
+ */
+function normalizeBalance(balance) {
+  return {
+    enabled: balance ? Boolean(balance.enabled) : true,
+    tolerance: Math.min(6, numberValue(balance && balance.tolerance, 3)),
+  };
 }
 
 /**
@@ -391,6 +439,7 @@ function saveNow() {
     classrooms: state.classrooms,
     levels: state.levels,
     multiMinimums: state.multiMinimums,
+    balance: state.balance,
     constraints: state.constraints,
     resultLimit: state.resultLimit,
   }));
@@ -413,6 +462,22 @@ function applyStateToInputs() {
     const input = document.querySelector(`#multiMin${level}`);
     input.value = state.multiMinimums[level];
   }
+
+  updateBalanceControls();
+}
+
+/**
+ * Synchronise l'affichage du critère d'équilibre.
+ * La jauge est visible seulement si la case est cochée.
+ *
+ * @returns {void}
+ */
+function updateBalanceControls() {
+  balanceEnabledInput.checked = state.balance.enabled;
+  balanceToleranceInput.value = String(state.balance.tolerance);
+  balanceToleranceValue.value = String(state.balance.tolerance);
+  balanceToleranceValue.textContent = String(state.balance.tolerance);
+  balanceGaugeField.classList.toggle("is-hidden", !state.balance.enabled);
 }
 
 /**
@@ -651,6 +716,7 @@ function collectPayload() {
     classrooms: state.classrooms,
     levels: state.levels,
     multiMinimums: state.multiMinimums,
+    balance: state.balance,
     constraints: state.constraints,
     limit: state.resultLimit,
   };
@@ -658,25 +724,287 @@ function collectPayload() {
 
 /**
  * Lance le calcul en local, sans appel réseau ni serveur.
- * Met également à jour la zone de résultats ou le message d'erreur.
+ * Le calcul passe par un Web Worker quand le navigateur le permet.
  *
- * @returns {void}
+ * @param {{shouldScroll?: boolean}} [options] Options d'affichage après calcul.
+ * @returns {Promise<void>}
  */
-function solve() {
+async function solve(options = {}) {
+  const shouldScroll = options.shouldScroll !== false;
+  const solveToken = currentSolveToken + 1;
+  currentSolveToken = solveToken;
+
   setMessage("", "");
   comparisonArea.replaceChildren();
   selectedSolutionIndexes = new Set();
-  resultsArea.innerHTML = "<p class=\"empty-state\">Calcul en cours...</p>";
+  renderSearchStatus();
+  setSolvingState(true);
+  if (shouldScroll) {
+    scrollToResults();
+  }
   saveNow();
 
   try {
-    const data = solveDistribution(collectPayload());
+    await waitForPaint();
+    const data = await runSolve(collectPayload(), solveToken);
+    if (solveToken !== currentSolveToken) return;
+    updateSearchProgress(100, "Recherche terminée.");
+    await waitForPaint();
     renderResults(data);
   } catch (error) {
+    if (solveToken !== currentSolveToken) return;
     lastSolutions = [];
     resultsArea.innerHTML = "";
     setMessage(error.message, "is-danger");
+  } finally {
+    if (solveToken === currentSolveToken) {
+      setSolvingState(false);
+    }
   }
+}
+
+/**
+ * Affiche l'indicateur de recherche en cours.
+ *
+ * @returns {void}
+ */
+function renderSearchStatus() {
+  resultsArea.innerHTML = `
+    <div class="search-status" role="status" aria-live="polite">
+      <span class="search-spinner" aria-hidden="true"></span>
+      <span id="searchProgressLabel">Recherche en cours...</span>
+      <span id="searchProgressText" class="search-progress-text">0%</span>
+      <div class="search-progress" aria-hidden="true">
+        <div id="searchProgressBar" class="search-progress-bar" style="width: 0%"></div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Met à jour la barre de progression de la recherche.
+ *
+ * @param {number} percent Pourcentage d'avancement à afficher.
+ * @param {string} [label] Libellé optionnel de l'étape en cours.
+ * @returns {void}
+ */
+function updateSearchProgress(percent, label) {
+  const normalizedPercent = Math.max(0, Math.min(100, Math.round(percent)));
+  const progressLabel = document.querySelector("#searchProgressLabel");
+  const progressText = document.querySelector("#searchProgressText");
+  const progressBar = document.querySelector("#searchProgressBar");
+
+  if (progressLabel && label) {
+    progressLabel.textContent = label;
+  }
+
+  if (progressText) {
+    progressText.textContent = `${normalizedPercent}%`;
+  }
+
+  if (progressBar) {
+    progressBar.style.width = `${normalizedPercent}%`;
+  }
+}
+
+/**
+ * Active ou désactive les contrôles pendant la recherche.
+ *
+ * @param {boolean} isSolving Indique si une recherche est en cours.
+ * @returns {void}
+ */
+function setSolvingState(isSolving) {
+  solveButton.disabled = isSolving;
+  solveButton.textContent = isSolving ? "Recherche..." : "Calculer";
+}
+
+/**
+ * Laisse au navigateur le temps d'afficher l'indicateur avant le calcul.
+ *
+ * @returns {Promise<void>} Promesse résolue après une frame.
+ */
+function waitForPaint() {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
+ * Exécute le solveur dans un Web Worker si possible.
+ * En cas d'indisponibilité, le calcul reste possible sur le fil principal.
+ *
+ * @param {Object} payload Données à calculer.
+ * @param {number} token Identifiant du calcul demandé.
+ * @returns {Promise<Object>} Résultat du solveur.
+ */
+async function runSolve(payload, token) {
+  const worker = getSolverWorker();
+  if (!worker) {
+    return solveDistribution(payload, true, (progress) => updateSearchProgress(progress.percent, progress.label));
+  }
+
+  try {
+    return await runSolveInWorker(worker, payload, token);
+  } catch {
+    resetSolverWorker();
+    return solveDistribution(payload, true, (progress) => updateSearchProgress(progress.percent, progress.label));
+  }
+}
+
+/**
+ * Envoie une demande de calcul au worker.
+ *
+ * @param {Worker} worker Worker actif.
+ * @param {Object} payload Données à calculer.
+ * @param {number} token Identifiant du calcul demandé.
+ * @returns {Promise<Object>} Résultat du solveur.
+ */
+function runSolveInWorker(worker, payload, token) {
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      worker.removeEventListener("message", handleMessage);
+      worker.removeEventListener("error", handleError);
+    }
+
+    function handleMessage(event) {
+      if (!event.data || event.data.token !== token) return;
+
+      if (event.data.progress) {
+        updateSearchProgress(event.data.progress.percent, event.data.progress.label);
+        return;
+      }
+
+      cleanup();
+
+      if (event.data.error) {
+        reject(new Error(event.data.error));
+        return;
+      }
+
+      updateSearchProgress(100, "Recherche terminée.");
+      resolve(event.data.result);
+    }
+
+    function handleError(event) {
+      cleanup();
+      reject(new Error(event.message || "Erreur pendant la recherche."));
+    }
+
+    worker.addEventListener("message", handleMessage);
+    worker.addEventListener("error", handleError);
+    worker.postMessage({ type: "solve", token, payload });
+  });
+}
+
+/**
+ * Crée ou réutilise le worker de calcul.
+ *
+ * @returns {Worker|null} Worker prêt, ou null si le navigateur ne le permet pas.
+ */
+function getSolverWorker() {
+  if (solverWorker) return solverWorker;
+  if (!window.Worker || !window.Blob || !window.URL) return null;
+
+  try {
+    const blob = new Blob([buildSolverWorkerSource()], { type: "text/javascript" });
+    const url = URL.createObjectURL(blob);
+    solverWorker = new Worker(url);
+    URL.revokeObjectURL(url);
+    return solverWorker;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Arrête le worker courant après une erreur.
+ *
+ * @returns {void}
+ */
+function resetSolverWorker() {
+  if (solverWorker) {
+    solverWorker.terminate();
+    solverWorker = null;
+  }
+}
+
+/**
+ * Construit le code exécuté dans le Web Worker.
+ *
+ * @returns {string} Source JavaScript autonome du worker.
+ */
+function buildSolverWorkerSource() {
+  const functions = [
+    numberValue,
+    normalizeBalance,
+    toInt,
+    patternKey,
+    normalizeSolverInput,
+    getConstraintMap,
+    buildClassroomOptions,
+    getBounds,
+    enumerateCounts,
+    canStillFill,
+    scoreSolution,
+    getClassroomSpread,
+    matchesBalanceCriterion,
+    getCountsTotal,
+    formatSolution,
+    validateSolverInput,
+    makeSolverInput,
+    cloneDiagnosticInput,
+    addDiagnostic,
+    getPatternMask,
+    getPatternPreferenceCost,
+    getPatternDemandBonus,
+    getSuggestionOptions,
+    getFallbackSuggestionOptions,
+    getPatternSetKey,
+    addSuggestionState,
+    suggestPatternSets,
+    suggestPatternSet,
+    countMaskBits,
+    buildPatternSuggestions,
+    hasSolutionWhenRelaxed,
+    diagnoseNoSolution,
+    solveDistribution,
+  ].map((item) => item.toString()).join("\n\n");
+
+  return `
+    const LEVELS = ${JSON.stringify(LEVELS)};
+    const MULTI_PATTERNS = ${JSON.stringify(MULTI_PATTERNS)};
+    const MULTI_OPTIONS = ${JSON.stringify(MULTI_OPTIONS)};
+    const CONSTRAINT_PATTERNS = ${JSON.stringify(CONSTRAINT_PATTERNS)};
+    const SEARCH_LIMIT = ${SEARCH_LIMIT};
+
+    ${functions}
+
+    self.addEventListener("message", (event) => {
+      if (!event.data || event.data.type !== "solve") return;
+
+      try {
+        const result = solveDistribution(event.data.payload, true, (progress) => {
+          self.postMessage({ token: event.data.token, progress });
+        });
+        self.postMessage({ token: event.data.token, result });
+      } catch (error) {
+        self.postMessage({
+          token: event.data.token,
+          error: error && error.message ? error.message : String(error),
+        });
+      }
+    });
+  `;
+}
+
+/**
+ * Descend vers la zone de résultats après un calcul.
+ *
+ * @returns {void}
+ */
+function scrollToResults() {
+  const target = resultsArea.closest(".content-panel") || resultsArea;
+  requestAnimationFrame(() => {
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 }
 
 /**
@@ -692,11 +1020,19 @@ function renderResults(data) {
   if (data.errors && data.errors.length > 0) {
     setMessage(data.errors.join(" "), "is-warning");
     resultsArea.innerHTML = "<p class=\"empty-state\">Aucun résultat.</p>";
+    renderPatternSuggestions(data.patternSuggestions || []);
     return;
   }
 
   if (!data.solutions || data.solutions.length === 0) {
-    resultsArea.innerHTML = "<p class=\"empty-state\">Aucune répartition compatible.</p>";
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = data.truncated
+      ? "Aucune répartition compatible trouvée dans la recherche effectuée."
+      : "Aucune répartition compatible.";
+    resultsArea.appendChild(empty);
+    renderDiagnostics(data.diagnostics || []);
+    renderPatternSuggestions(data.patternSuggestions || []);
     return;
   }
 
@@ -709,6 +1045,89 @@ function renderResults(data) {
   groups.forEach((group, index) => {
     resultsArea.appendChild(renderSolutionGroup(group, index));
   });
+}
+
+/**
+ * Affiche les pistes expliquant pourquoi aucune solution n'a été trouvée.
+ *
+ * @param {Array<{title: string, detail: string}>} diagnostics Pistes de blocage.
+ * @returns {void}
+ */
+function renderDiagnostics(diagnostics) {
+  const panel = document.createElement("article");
+  panel.className = "diagnostics-panel";
+
+  const title = document.createElement("h3");
+  title.className = "title is-6";
+  title.textContent = "Pistes à vérifier";
+  panel.appendChild(title);
+
+  const list = document.createElement("ul");
+  list.className = "diagnostics-list";
+
+  if (diagnostics.length === 0) {
+    const item = document.createElement("li");
+    item.textContent = "Aucun critère isolé ne semble suffire à expliquer le blocage. Il faut probablement assouplir plusieurs réglages ensemble.";
+    list.appendChild(item);
+  }
+
+  for (const diagnostic of diagnostics) {
+    const item = document.createElement("li");
+    item.innerHTML = `<strong>${escapeHtml(diagnostic.title)}</strong> : ${escapeHtml(diagnostic.detail)}`;
+    list.appendChild(item);
+  }
+
+  panel.appendChild(list);
+  resultsArea.appendChild(panel);
+}
+
+/**
+ * Affiche deux propositions de structures de classes sans utiliser les noms des classes.
+ *
+ * @param {Array<{title: string, patternSets: string[][][]}>} suggestions Structures proposées.
+ * @returns {void}
+ */
+function renderPatternSuggestions(suggestions) {
+  if (suggestions.length === 0) return;
+
+  const panel = document.createElement("article");
+  panel.className = "suggestions-panel";
+
+  const title = document.createElement("h3");
+  title.className = "title is-6";
+  title.textContent = "Répartitions de classes à essayer";
+  panel.appendChild(title);
+
+  for (const suggestion of suggestions) {
+    const block = document.createElement("div");
+    block.className = "suggestion-block";
+
+    const subtitle = document.createElement("div");
+    subtitle.className = "suggestion-title";
+    subtitle.textContent = suggestion.title;
+    block.appendChild(subtitle);
+
+    suggestion.patternSets.forEach((patternSet, index) => {
+      const setTitle = document.createElement("div");
+      setTitle.className = "suggestion-set-title";
+      setTitle.textContent = `Proposition ${index + 1}`;
+      block.appendChild(setTitle);
+
+      const list = document.createElement("ol");
+      list.className = "suggestion-list";
+      for (const pattern of patternSet) {
+        const item = document.createElement("li");
+        item.textContent = pattern.join(" / ");
+        list.appendChild(item);
+      }
+
+      block.appendChild(list);
+    });
+
+    panel.appendChild(block);
+  }
+
+  resultsArea.appendChild(panel);
 }
 
 /**
@@ -982,9 +1401,8 @@ function renderComparison() {
  * @returns {Object} Indicateurs de comparaison.
  */
 function getSolutionMetrics(solution) {
-  const totals = solution.classrooms.map((classroom) => classroom.total);
   return {
-    spread: Math.max(...totals) - Math.min(...totals),
+    spread: getClassroomSpread(solution.classrooms),
     singleLevelClassrooms: solution.classrooms.filter((classroom) => classroom.pattern.length === 1).length,
     multiLevelClassrooms: solution.classrooms.filter((classroom) => classroom.pattern.length > 1).length,
   };
@@ -1114,6 +1532,7 @@ function normalizeSolverInput(input) {
     classrooms: normalizedClassrooms,
     totals,
     multiMinimums,
+    balance: normalizeBalance(input.balance),
     constraints: normalizedConstraints,
     limit: Math.max(1, Math.min(toInt(input.limit, 100), 500)),
   };
@@ -1219,13 +1638,16 @@ function getBounds(classroom, levels, remaining, constraintMap, multiMinimums) {
  * @param {Map<string, Constraint[]>} constraintMap Contraintes indexées.
  * @param {Object.<string, number>} multiMinimums Minimums généraux en multi-niveau.
  * @param {function(Object.<string, number>): void} onCounts Fonction appelée avec une répartition possible.
+ * @param {number|null} [preferredTotal=null] Total à privilégier pour trouver plus vite les répartitions équilibrées.
  * @returns {void}
  */
-function enumerateCounts(classroom, levels, remaining, constraintMap, multiMinimums, onCounts) {
+function enumerateCounts(classroom, levels, remaining, constraintMap, multiMinimums, onCounts, preferredTotal = null) {
   const bounds = getBounds(classroom, levels, remaining, constraintMap, multiMinimums);
   if (bounds.some((bound) => bound.min > bound.max)) return;
 
   const counts = { PS: 0, MS: 0, GS: 0 };
+  const candidates = [];
+  const shouldSortCandidates = Number.isFinite(preferredTotal);
 
   /**
    * Calcule la somme des minimums encore obligatoires après une position donnée.
@@ -1247,7 +1669,12 @@ function enumerateCounts(classroom, levels, remaining, constraintMap, multiMinim
   function walk(position, used) {
     if (position === bounds.length) {
       if (used <= classroom.maxStudents) {
-        onCounts({ ...counts });
+        const candidate = { ...counts };
+        if (shouldSortCandidates) {
+          candidates.push(candidate);
+        } else {
+          onCounts(candidate);
+        }
       }
       return;
     }
@@ -1264,6 +1691,19 @@ function enumerateCounts(classroom, levels, remaining, constraintMap, multiMinim
   }
 
   walk(0, 0);
+
+  if (shouldSortCandidates) {
+    candidates.sort((left, right) => {
+      const leftGap = Math.abs(getCountsTotal(left) - preferredTotal);
+      const rightGap = Math.abs(getCountsTotal(right) - preferredTotal);
+      if (leftGap !== rightGap) return leftGap - rightGap;
+      return getCountsTotal(right) - getCountsTotal(left);
+    });
+
+    for (const candidate of candidates) {
+      onCounts(candidate);
+    }
+  }
 }
 
 /**
@@ -1311,6 +1751,38 @@ function scoreSolution(assignments, totalStudents) {
   const spread = assignments.reduce((sum, item) => sum + Math.abs(item.total - target), 0);
   const overloaded = assignments.reduce((sum, item) => sum + Math.max(0, item.total - item.maxStudents), 0);
   return Number((spread + overloaded * 1000).toFixed(2));
+}
+
+/**
+ * Calcule l'écart entre la classe la moins chargée et la plus chargée.
+ *
+ * @param {Array<{total: number}>} classrooms Classes avec leurs totaux d'élèves.
+ * @returns {number} Ecart d'effectif entre extrêmes.
+ */
+function getClassroomSpread(classrooms) {
+  const totals = classrooms.map((classroom) => classroom.total);
+  return Math.max(...totals) - Math.min(...totals);
+}
+
+/**
+ * Vérifie si une solution respecte le critère d'équilibre.
+ *
+ * @param {Array<{total: number}>} classrooms Classes avec leurs totaux d'élèves.
+ * @param {{enabled: boolean, tolerance: number}} balance Critère d'équilibre.
+ * @returns {boolean} true si la solution est acceptée.
+ */
+function matchesBalanceCriterion(classrooms, balance) {
+  return !balance.enabled || getClassroomSpread(classrooms) <= balance.tolerance;
+}
+
+/**
+ * Calcule le total d'une proposition d'effectifs PS/MS/GS.
+ *
+ * @param {Object.<string, number>} counts Effectifs proposés pour une classe.
+ * @returns {number} Total de la classe.
+ */
+function getCountsTotal(counts) {
+  return LEVELS.reduce((sum, level) => sum + counts[level], 0);
 }
 
 /**
@@ -1366,17 +1838,454 @@ function validateSolverInput(classrooms, totals) {
 }
 
 /**
+ * Construit un objet d'entrée normalisé réutilisable pour les diagnostics.
+ *
+ * @param {Classroom[]} classrooms Classes normalisées.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @param {Object.<string, number>} multiMinimums Minimums généraux.
+ * @param {{enabled: boolean, tolerance: number}} balance Critère d'équilibre.
+ * @param {Constraint[]} constraints Contraintes normalisées.
+ * @param {number} [limit=1] Nombre de solutions recherchées.
+ * @returns {Object} Entrée prête pour solveDistribution.
+ */
+function makeSolverInput(classrooms, totals, multiMinimums, balance, constraints, limit = 1) {
+  return {
+    classrooms,
+    levels: totals,
+    multiMinimums,
+    balance,
+    constraints,
+    limit,
+  };
+}
+
+/**
+ * Copie des données simples pour tester un assouplissement sans modifier l'état réel.
+ *
+ * @param {Object} input Entrée de solveur.
+ * @returns {Object} Copie indépendante.
+ */
+function cloneDiagnosticInput(input) {
+  return JSON.parse(JSON.stringify(input));
+}
+
+/**
+ * Ajoute une piste de diagnostic sans doublon.
+ *
+ * @param {Array<{title: string, detail: string}>} diagnostics Liste en cours.
+ * @param {string} title Critère suspect.
+ * @param {string} detail Explication courte.
+ * @returns {void}
+ */
+function addDiagnostic(diagnostics, title, detail) {
+  if (diagnostics.some((item) => item.title === title && item.detail === detail)) {
+    return;
+  }
+  diagnostics.push({ title, detail });
+}
+
+/**
+ * Convertit une configuration de niveaux en masque binaire.
+ *
+ * @param {string[]} pattern Configuration de niveaux.
+ * @param {string[]} requiredLevels Niveaux qui doivent apparaître.
+ * @returns {number} Masque de couverture.
+ */
+function getPatternMask(pattern, requiredLevels) {
+  return pattern.reduce((mask, level) => {
+    const index = requiredLevels.indexOf(level);
+    return index === -1 ? mask : mask | (1 << index);
+  }, 0);
+}
+
+/**
+ * Donne un coût à une configuration selon la préférence demandée.
+ *
+ * @param {string[]} pattern Configuration de niveaux.
+ * @param {"single"|"double"} preference Type de structure à favoriser.
+ * @returns {number} Coût de préférence, plus petit si la configuration est souhaitée.
+ */
+function getPatternPreferenceCost(pattern, preference) {
+  if (preference === "single") {
+    if (pattern.length === 1) return 0;
+    if (pattern.length === 2) return 20;
+    return 40;
+  }
+
+  if (pattern.length === 2) return 0;
+  if (pattern.length === 1) return 20;
+  return 30;
+}
+
+/**
+ * Favorise légèrement les configurations qui couvrent les niveaux les plus nombreux.
+ *
+ * @param {string[]} pattern Configuration de niveaux.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @returns {number} Petit bonus de tri, exprimé en coût négatif.
+ */
+function getPatternDemandBonus(pattern, totals) {
+  const coveredStudents = pattern.reduce((sum, level) => sum + (totals[level] || 0), 0);
+  return -coveredStudents / 1000;
+}
+
+/**
+ * Prépare les configurations utilisables pour une classe dans une proposition.
+ *
+ * @param {Classroom} classroom Classe configurée.
+ * @param {string[]} requiredLevels Niveaux avec des élèves à répartir.
+ * @param {"single"|"double"} preference Type de structure à favoriser.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @returns {Array<{pattern: string[], cost: number}>} Configurations candidates triées.
+ */
+function getSuggestionOptions(classroom, requiredLevels, preference, totals) {
+  const options = buildClassroomOptions(classroom)
+    .filter((pattern) => pattern.some((level) => requiredLevels.includes(level)));
+
+  const usefulOptions = options.some((pattern) => pattern.every((level) => requiredLevels.includes(level)))
+    ? options.filter((pattern) => pattern.every((level) => requiredLevels.includes(level)))
+    : options;
+
+  return usefulOptions
+    .map((pattern) => ({
+      pattern,
+      cost: getPatternPreferenceCost(pattern, preference) + pattern.length + getPatternDemandBonus(pattern, totals),
+    }))
+    .sort((left, right) => left.cost - right.cost || left.pattern.join("-").localeCompare(right.pattern.join("-")));
+}
+
+/**
+ * Complète les options absentes avec des configurations génériques.
+ *
+ * @param {string[]} requiredLevels Niveaux avec des élèves à répartir.
+ * @param {"single"|"double"} preference Type de structure à favoriser.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @returns {Array<{pattern: string[], cost: number}>} Configurations de secours.
+ */
+function getFallbackSuggestionOptions(requiredLevels, preference, totals) {
+  const candidates = [
+    ...requiredLevels.map((level) => [level]),
+    ...Object.values(MULTI_PATTERNS).filter((pattern) => pattern.every((level) => requiredLevels.includes(level))),
+  ];
+
+  return candidates
+    .map((pattern) => ({
+      pattern,
+      cost: getPatternPreferenceCost(pattern, preference) + pattern.length + getPatternDemandBonus(pattern, totals),
+    }))
+    .sort((left, right) => left.cost - right.cost || left.pattern.join("-").localeCompare(right.pattern.join("-")));
+}
+
+/**
+ * Crée une clé pour éviter les propositions identiques.
+ *
+ * @param {string[][]} patterns Liste de configurations.
+ * @returns {string} Clé stable.
+ */
+function getPatternSetKey(patterns) {
+  return patterns.map((pattern) => pattern.join("-")).join("|");
+}
+
+/**
+ * Ajoute une proposition dans une liste en gardant les meilleures seulement.
+ *
+ * @param {Array<{cost: number, patterns: string[][]}>} states Liste de propositions.
+ * @param {{cost: number, patterns: string[][]}} candidate Proposition candidate.
+ * @param {number} maxSuggestions Nombre maximum à garder.
+ * @returns {void}
+ */
+function addSuggestionState(states, candidate, maxSuggestions) {
+  const candidateKey = getPatternSetKey(candidate.patterns);
+  const existingIndex = states.findIndex((stateItem) => getPatternSetKey(stateItem.patterns) === candidateKey);
+
+  if (existingIndex !== -1 && states[existingIndex].cost <= candidate.cost) {
+    return;
+  }
+
+  if (existingIndex !== -1) {
+    states.splice(existingIndex, 1);
+  }
+
+  states.push(candidate);
+  states.sort((left, right) => left.cost - right.cost || getPatternSetKey(left.patterns).localeCompare(getPatternSetKey(right.patterns)));
+
+  if (states.length > maxSuggestions) {
+    states.length = maxSuggestions;
+  }
+}
+
+/**
+ * Cherche plusieurs listes de structures de classes qui couvrent les niveaux prévus.
+ *
+ * @param {Classroom[]} classrooms Classes configurées.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @param {"single"|"double"} preference Type de structure à favoriser.
+ * @param {number} [maxSuggestions=4] Nombre maximum de propositions à garder.
+ * @returns {string[][][]} Plusieurs listes de configurations, sans noms de classes.
+ */
+function suggestPatternSets(classrooms, totals, preference, maxSuggestions = 4) {
+  const requiredLevels = LEVELS.filter((level) => totals[level] > 0);
+  if (classrooms.length === 0 || requiredLevels.length === 0) return [];
+
+  const fullMask = (1 << requiredLevels.length) - 1;
+  const fallbackOptions = getFallbackSuggestionOptions(requiredLevels, preference, totals);
+  let states = new Map([[0, [{ cost: 0, patterns: [] }]]]);
+
+  for (const classroom of classrooms) {
+    const options = getSuggestionOptions(classroom, requiredLevels, preference, totals);
+    const candidates = options.length > 0 ? options : fallbackOptions;
+    const nextStates = new Map();
+
+    for (const [mask, stateItems] of states.entries()) {
+      for (const stateItem of stateItems) {
+        for (const candidate of candidates) {
+          const nextMask = mask | getPatternMask(candidate.pattern, requiredLevels);
+          const nextState = {
+            cost: stateItem.cost + candidate.cost,
+            patterns: [...stateItem.patterns, candidate.pattern],
+          };
+
+          if (!nextStates.has(nextMask)) {
+            nextStates.set(nextMask, []);
+          }
+
+          addSuggestionState(nextStates.get(nextMask), nextState, maxSuggestions);
+        }
+      }
+    }
+
+    states = nextStates;
+  }
+
+  if (states.has(fullMask)) {
+    return states.get(fullMask).map((stateItem) => stateItem.patterns);
+  }
+
+  const bestPartial = [...states.entries()]
+    .sort((left, right) => {
+      const leftCoverage = countMaskBits(left[0]);
+      const rightCoverage = countMaskBits(right[0]);
+      if (leftCoverage !== rightCoverage) return rightCoverage - leftCoverage;
+      return left[1][0].cost - right[1][0].cost;
+    })[0];
+
+  return bestPartial ? bestPartial[1].map((stateItem) => stateItem.patterns) : [];
+}
+
+/**
+ * Cherche une liste de structures de classes qui couvre les niveaux prévus.
+ *
+ * @param {Classroom[]} classrooms Classes configurées.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @param {"single"|"double"} preference Type de structure à favoriser.
+ * @returns {string[][]} Liste de configurations, sans noms de classes.
+ */
+function suggestPatternSet(classrooms, totals, preference) {
+  return suggestPatternSets(classrooms, totals, preference, 1)[0] || [];
+}
+
+/**
+ * Compte le nombre de niveaux couverts dans un masque.
+ *
+ * @param {number} mask Masque de niveaux.
+ * @returns {number} Nombre de bits actifs.
+ */
+function countMaskBits(mask) {
+  let count = 0;
+  let value = mask;
+  while (value > 0) {
+    count += value & 1;
+    value >>= 1;
+  }
+  return count;
+}
+
+/**
+ * Construit les deux propositions demandées quand aucune solution n'est trouvée.
+ *
+ * @param {Classroom[]} classrooms Classes configurées.
+ * @param {Object.<string, number>} totals Effectifs totaux par niveau.
+ * @returns {Array<{title: string, patternSets: string[][][]}>} Propositions sans noms de classes.
+ */
+function buildPatternSuggestions(classrooms, totals) {
+  return [
+    {
+      title: "En favorisant les classes uniques",
+      patternSets: suggestPatternSets(classrooms, totals, "single"),
+    },
+    {
+      title: "En favorisant les doubles niveaux",
+      patternSets: suggestPatternSets(classrooms, totals, "double"),
+    },
+  ].filter((suggestion) => suggestion.patternSets.length > 0);
+}
+
+/**
+ * Indique si un assouplissement précis fait réapparaître au moins une solution.
+ *
+ * @param {Object} input Entrée de solveur.
+ * @param {Function} relax Fonction qui modifie la copie de l'entrée.
+ * @returns {boolean} true si l'assouplissement suffit à trouver une solution.
+ */
+function hasSolutionWhenRelaxed(input, relax) {
+  const relaxed = cloneDiagnosticInput(input);
+  relaxed.limit = 1;
+  relax(relaxed);
+  return solveDistribution(relaxed, false).solutions.length > 0;
+}
+
+/**
+ * Cherche les critères probablement bloquants quand aucune solution n'est trouvée.
+ *
+ * @param {Object} input Entrée normalisée de solveur.
+ * @returns {Array<{title: string, detail: string}>} Pistes classées par utilité probable.
+ */
+function diagnoseNoSolution(input) {
+  const { classrooms, totals, multiMinimums, balance, constraints } = normalizeSolverInput(input);
+  const diagnostics = [];
+  const totalStudents = LEVELS.reduce((sum, level) => sum + totals[level], 0);
+  const constraintMap = getConstraintMap(constraints);
+  const classroomOptions = classrooms.map(buildClassroomOptions);
+
+  for (const constraint of constraints) {
+    if (constraint.max !== null && constraint.min > constraint.max) {
+      addDiagnostic(
+        diagnostics,
+        "Contrainte min/max contradictoire",
+        `une contrainte demande au moins ${constraint.min} ${constraint.level}, mais au maximum ${constraint.max}.`,
+      );
+    }
+  }
+
+  for (const level of LEVELS) {
+    const capacityForLevel = classrooms.reduce((sum, classroom, index) => {
+      const canUseLevel = classroomOptions[index].some((option) => option.includes(level));
+      return canUseLevel ? sum + classroom.maxStudents : sum;
+    }, 0);
+
+    if (totals[level] > capacityForLevel) {
+      addDiagnostic(
+        diagnostics,
+        `Capacité insuffisante en ${level}`,
+        `${totals[level]} élèves sont prévus, mais les classes autorisées pour ce niveau offrent au maximum ${capacityForLevel} places théoriques.`,
+      );
+    }
+  }
+
+  for (const [index, classroom] of classrooms.entries()) {
+    const options = classroomOptions[index];
+    if (options.length === 0) {
+      addDiagnostic(
+        diagnostics,
+        "Aucune configuration autorisée",
+        `${classroom.name} n'accepte actuellement aucun niveau unique ou multi-niveau.`,
+      );
+      continue;
+    }
+
+    const hasPossibleOption = options.some((levels) => {
+      const bounds = getBounds(classroom, levels, totals, constraintMap, multiMinimums);
+      return bounds.length > 0
+        && bounds.every((bound) => bound.min <= bound.max)
+        && bounds.reduce((sum, bound) => sum + bound.min, 0) <= classroom.maxStudents;
+    });
+
+    if (!hasPossibleOption) {
+      addDiagnostic(
+        diagnostics,
+        "Options trop contraintes",
+        `${classroom.name} a des configurations autorisées, mais les minimums ou contraintes les rendent toutes impossibles.`,
+      );
+    }
+  }
+
+  if (balance.enabled && classrooms.length > 0) {
+    const minimumMathematicalSpread = totalStudents % classrooms.length === 0 ? 0 : 1;
+    if (balance.tolerance < minimumMathematicalSpread) {
+      addDiagnostic(
+        diagnostics,
+        "Équilibre impossible mathématiquement",
+        `avec ${totalStudents} élèves et ${classrooms.length} classes, l'écart ne peut pas être inférieur à ${minimumMathematicalSpread}.`,
+      );
+    }
+  }
+
+  const diagnosticInput = makeSolverInput(classrooms, totals, multiMinimums, balance, constraints, 1);
+
+  if (balance.enabled && hasSolutionWhenRelaxed(diagnosticInput, (relaxed) => {
+    relaxed.balance.enabled = false;
+  })) {
+    addDiagnostic(
+      diagnostics,
+      "Critère d'équilibre",
+      `une solution apparaît quand l'écart maximum de ${balance.tolerance} élève(s) est désactivé.`,
+    );
+  }
+
+  if (constraints.length > 0 && hasSolutionWhenRelaxed(diagnosticInput, (relaxed) => {
+    relaxed.constraints = [];
+  })) {
+    addDiagnostic(
+      diagnostics,
+      "Contraintes ajoutées",
+      "une solution apparaît quand les contraintes précises sont ignorées.",
+    );
+  }
+
+  if (LEVELS.some((level) => multiMinimums[level] > 0) && hasSolutionWhenRelaxed(diagnosticInput, (relaxed) => {
+    relaxed.multiMinimums = { PS: 0, MS: 0, GS: 0 };
+  })) {
+    addDiagnostic(
+      diagnostics,
+      "Minimums en multi-niveau",
+      "une solution apparaît quand les minimums généraux des classes multi-niveaux sont supprimés.",
+    );
+  }
+
+  if (hasSolutionWhenRelaxed(diagnosticInput, (relaxed) => {
+    for (const classroom of relaxed.classrooms) {
+      classroom.allowSingle = true;
+      classroom.allowMulti = true;
+      classroom.allowedSingle = [...LEVELS];
+      classroom.allowedMulti = [...MULTI_OPTIONS];
+    }
+  })) {
+    addDiagnostic(
+      diagnostics,
+      "Niveaux autorisés par classe",
+      "une solution apparaît quand toutes les classes acceptent tous les niveaux et multi-niveaux.",
+    );
+  }
+
+  if (hasSolutionWhenRelaxed(diagnosticInput, (relaxed) => {
+    for (const classroom of relaxed.classrooms) {
+      classroom.maxStudents += 3;
+    }
+  })) {
+    addDiagnostic(
+      diagnostics,
+      "Capacité maximale des classes",
+      "une solution apparaît quand on ajoute temporairement 3 places à chaque classe.",
+    );
+  }
+
+  return diagnostics.slice(0, 6);
+}
+
+/**
  * Cherche les répartitions compatibles avec les données saisies.
  * Le solveur est volontairement exhaustif et simple : il énumère puis élimine.
  *
  * @param {Object} rawInput Données collectées depuis l'interface.
+ * @param {boolean} [includeDiagnostics=true] Active l'analyse des blocages si aucune solution n'est trouvée.
+ * @param {Function|null} [progressCallback=null] Fonction appelée pendant la recherche.
  * @returns {Object} Erreurs éventuelles, solutions trouvées et nombre de combinaisons testées.
  */
-function solveDistribution(rawInput) {
-  const { classrooms, totals, multiMinimums, constraints, limit } = normalizeSolverInput(rawInput);
+function solveDistribution(rawInput, includeDiagnostics = true, progressCallback = null) {
+  const { classrooms, totals, multiMinimums, balance, constraints, limit } = normalizeSolverInput(rawInput);
   const errors = validateSolverInput(classrooms, totals);
   if (errors.length > 0) {
-    return { errors, solutions: [], checked: 0, truncated: false };
+    return { errors, solutions: [], checked: 0, truncated: false, patternSuggestions: buildPatternSuggestions(classrooms, totals) };
   }
 
   const constraintMap = getConstraintMap(constraints);
@@ -1388,6 +2297,7 @@ function solveDistribution(rawInput) {
       solutions: [],
       checked: 0,
       truncated: false,
+      patternSuggestions: buildPatternSuggestions(classrooms, totals),
     };
   }
 
@@ -1398,6 +2308,24 @@ function solveDistribution(rawInput) {
   let checked = 0;
   // truncated : indique que la limite de sécurité a été atteinte.
   let truncated = false;
+  // lastProgressPercent : dernier pourcentage transmis à l'interface.
+  let lastProgressPercent = -1;
+
+  /**
+   * Publie l'avancement de recherche par rapport à la limite de sécurité.
+   *
+   * @param {boolean} [force=false] Force l'envoi même si le pourcentage n'a pas changé.
+   * @returns {void}
+   */
+  function reportProgress(force = false) {
+    if (!progressCallback) return;
+
+    const percent = Math.min(99, Math.floor((checked / SEARCH_LIMIT) * 100));
+    if (!force && percent === lastProgressPercent) return;
+
+    lastProgressPercent = percent;
+    progressCallback({ percent, checked, limit: SEARCH_LIMIT });
+  }
 
   /**
    * Recherche récursive.
@@ -1414,13 +2342,18 @@ function solveDistribution(rawInput) {
 
     if (checked >= SEARCH_LIMIT) {
       truncated = true;
+      reportProgress(true);
       return;
     }
 
     if (classroomIndex === classrooms.length) {
       checked += 1;
+      reportProgress();
       if (LEVELS.every((level) => remaining[level] === 0)) {
-        solutions.push(formatSolution(classrooms, assignments, totalStudents));
+        const solution = formatSolution(classrooms, assignments, totalStudents);
+        if (matchesBalanceCriterion(solution.classrooms, balance)) {
+          solutions.push(solution);
+        }
       }
       return;
     }
@@ -1430,9 +2363,14 @@ function solveDistribution(rawInput) {
     }
 
     const classroom = classrooms[classroomIndex];
+    const remainingClassroomCount = classrooms.length - classroomIndex;
+    const remainingTotal = LEVELS.reduce((sum, level) => sum + remaining[level], 0);
+    const preferredTotal = remainingTotal / remainingClassroomCount;
+
     for (const pattern of classroomOptions[classroomIndex]) {
       enumerateCounts(classroom, pattern, remaining, constraintMap, multiMinimums, (counts) => {
         checked += 1;
+        reportProgress();
         const nextRemaining = {};
 
         for (const level of LEVELS) {
@@ -1450,27 +2388,43 @@ function solveDistribution(rawInput) {
         assignments.push({ pattern, counts });
         search(classroomIndex + 1, nextRemaining, assignments);
         assignments.pop();
-      });
+      }, preferredTotal);
 
       if (solutions.length >= limit || checked >= SEARCH_LIMIT) return;
     }
   }
 
+  reportProgress(true);
   search(0, { ...totals }, []);
   solutions.sort((left, right) => left.score - right.score);
+
+  const diagnosticInput = makeSolverInput(classrooms, totals, multiMinimums, balance, constraints, 1);
+  if (includeDiagnostics && solutions.length === 0 && progressCallback) {
+    progressCallback({ percent: 99, checked, limit: SEARCH_LIMIT, label: "Analyse des blocages..." });
+  }
+  const diagnostics = includeDiagnostics && solutions.length === 0 ? diagnoseNoSolution(diagnosticInput) : [];
+
+  if (includeDiagnostics && solutions.length === 0 && truncated) {
+    diagnostics.unshift({
+      title: "Recherche trop large",
+      detail: "la limite de sécurité a été atteinte avant d'explorer toutes les possibilités. Assouplir un critère ou réduire les combinaisons autorisées peut aider.",
+    });
+  }
 
   return {
     errors: [],
     solutions,
     checked,
     truncated,
+    diagnostics,
+    patternSuggestions: solutions.length === 0 ? buildPatternSuggestions(classrooms, totals) : [],
   };
 }
 
-// Initialisation de la page : chargement, rendu, sauvegarde silencieuse puis premier calcul.
+// Initialisation de la page : chargement, rendu et sauvegarde silencieuse.
 loadSavedState();
 applyStateToInputs();
 renderClassrooms();
 renderConstraints();
 saveNow();
-solve();
+resultsArea.innerHTML = "<p class=\"empty-state\">Cliquez sur Calculer pour lancer la recherche.</p>";

@@ -41,6 +41,8 @@ Dans la partie `Effectifs prévus`, indiquer le nombre d'élèves attendus en :
 
 Il est aussi possible de demander un minimum par niveau quand une classe est en multi-niveau. Par exemple : au moins 6 PS si une classe contient des PS avec un autre niveau.
 
+Le critère `Équilibre des classes` est activé par défaut. Il permet de limiter l'écart entre la classe la moins chargée et la plus chargée. La jauge va de 0 à 6 élèves d'écart.
+
 ## Ajouter des contraintes
 
 Les contraintes permettent d'exprimer des règles plus précises.
@@ -53,11 +55,19 @@ Ce type de contrainte ne s'applique que dans le cas choisi. Elle ne bloque donc 
 
 ## Lire les résultats
 
-Le bouton `Calculer` affiche les répartitions compatibles.
+Le bouton `Calculer` lance la recherche et affiche les répartitions compatibles. La recherche ne démarre pas toute seule à l'ouverture de la page.
+
+Pendant le calcul, un message `Recherche en cours...` apparaît avec un pourcentage d'avancement. La recherche se fait en arrière-plan dans le navigateur, ce qui permet à la page de rester plus réactive.
+
+Le pourcentage indique l'avancement par rapport à la limite de sécurité de recherche. Si une solution est trouvée rapidement, l'affichage peut donc passer directement à 100%.
 
 Les résultats sont regroupés par organisation de niveaux. On voit d'abord, par exemple, quelles classes sont en PS, MS, GS ou double niveau. En ouvrant un groupe, on voit les variantes chiffrées possibles.
 
 On peut aussi cocher plusieurs résultats pour les comparer.
+
+Si aucune répartition n'est possible, l'outil affiche des pistes à vérifier. Par exemple : équilibre trop strict, capacités insuffisantes, contraintes contradictoires, minimums trop élevés ou choix de niveaux trop limités.
+
+Il propose aussi deux structures de classes à essayer : une qui favorise les classes à niveau unique, et une autre qui favorise les doubles niveaux.
 
 ## Retrouver son travail
 

@@ -77,6 +77,20 @@
                   </div>
                 </div>
               </div>
+
+              <div class="balance-block">
+                <label class="checkbox">
+                  <input id="balanceEnabled" type="checkbox" checked />
+                  Équilibre des classes
+                </label>
+                <div id="balanceGaugeField" class="balance-gauge">
+                  <label class="label" for="balanceTolerance">Écart maximum entre classes</label>
+                  <div class="range-line">
+                    <input id="balanceTolerance" class="range-input" type="range" min="0" max="6" step="1" value="3" />
+                    <output id="balanceToleranceValue" class="range-value" for="balanceTolerance">3</output>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div class="content-panel mt-5">
